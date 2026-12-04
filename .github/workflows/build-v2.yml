@@ -194,6 +194,16 @@ jobs:
 
           # The key's SHA-1 (public, not secret) must be registered for Google Sign-In.
           SHA1="$(grep -m1 -E '^\s*SHA1:' "$RUNNER_TEMP/ci-debug-cert.txt" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')"
+          # Both fingerprints are public (not secret). They are shown in the build
+          # summary so they can be copied into Firebase (SMS sign-in needs SHA-256).
+          SHOW_SHA1="$(grep -m1 -E '^\s*SHA1:' "$RUNNER_TEMP/ci-debug-cert.txt" | awk '{print $2}')"
+          SHOW_SHA256="$(grep -m1 -E '^\s*SHA256:' "$RUNNER_TEMP/ci-debug-cert.txt" | awk '{print $2}')"
+          {
+            echo "### App fingerprints (for Firebase: Project settings > Your apps > Add fingerprint)"
+            echo ""
+            echo "- SHA-1: \`$SHOW_SHA1\`"
+            echo "- SHA-256: \`$SHOW_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           rm -f "$RUNNER_TEMP/ci-debug-cert.txt"
           if [[ ! "$SHA1" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Could not read the SHA-1 of the CI debug key."
