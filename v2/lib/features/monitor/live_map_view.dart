@@ -382,6 +382,17 @@ class _OsmMap extends StatefulWidget {
 
 class _OsmMapState extends State<_OsmMap> {
   final _c = fm.MapController();
+
+  /// Current zoom. Zoomed out the map shows where workers are (area level);
+  /// zoomed in (street level) each pin also names the street they are in.
+  late double _zoom = widget.view.zoom;
+  static const _streetZoom = 16.0, _areaZoom = 13.0;
+
+  void _onZoom(double z) {
+    final crossed = (z >= _streetZoom) != (_zoom >= _streetZoom) || (z >= _areaZoom) != (_zoom >= _areaZoom);
+    _zoom = z;
+    if (crossed && mounted) setState(() {});
+  }
   ll.LatLng _ll(GeoPoint2 p) => ll.LatLng(p.lat, p.lng);
 
   @override
@@ -394,6 +405,12 @@ class _OsmMapState extends State<_OsmMap> {
         );
   }
 
+  /// "Sri Ram Nagar" from a snippet like "Sri Ram Nagar · 2 min ago".
+  static String _where(MapPin p) {
+    final first = p.snippet.split(' · ').first.trim();
+    return first.toLowerCase().contains('ago') ? '' : first;
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = widget.view;
@@ -403,10 +420,12 @@ class _OsmMapState extends State<_OsmMap> {
         options: fm.MapOptions(
           initialCenter: _ll(v.center),
           initialZoom: v.zoom,
+          maxZoom: 19,
+          onPositionChanged: (camera, _) => _onZoom(camera.zoom),
           onTap: v.onMapTap == null ? null : (_, p) => v.onMapTap!(GeoPoint2(p.latitude, p.longitude)),
         ),
         children: [
-          fm.TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'in.cit.smartattendance.v2'),
+          fm.TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'in.cit.smartattendance.v2', maxNativeZoom: 19),
           fm.PolygonLayer(polygons: [
             for (final a in v.areas.where((a) => a.ring.length >= 3))
               fm.Polygon(points: [for (final p in a.ring) _ll(p)], color: a.fill, borderColor: a.stroke, borderStrokeWidth: 2.5),
@@ -426,7 +445,7 @@ class _OsmMapState extends State<_OsmMap> {
           ]),
           fm.MarkerLayer(markers: [
             for (final a in v.areas)
-              if (a.label != null && a.labelAt != null)
+              if (a.label != null && a.labelAt != null && _zoom >= _areaZoom + 1)
                 fm.Marker(
                   point: _ll(a.labelAt!),
                   width: 160,
@@ -453,8 +472,8 @@ class _OsmMapState extends State<_OsmMap> {
             for (final p in v.pins)
               fm.Marker(
                 point: _ll(p.at),
-                width: 110,
-                height: 74,
+                width: _zoom >= _streetZoom ? 190 : 110,
+                height: _zoom >= _streetZoom ? 92 : 74,
                 alignment: Alignment.topCenter,
                 child: GestureDetector(
                   onTap: () => v.onPinTap?.call(p.id),
@@ -471,12 +490,20 @@ class _OsmMapState extends State<_OsmMap> {
                       ),
                       child: Text(p.initials, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
                     ),
-                    const SizedBox(height: 2),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.95), borderRadius: BorderRadius.circular(4)),
-                      child: Text(p.title.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: AppColors.ink)),
-                    ),
+                    if (_zoom >= _areaZoom) ...[
+                      const SizedBox(height: 2),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.95), borderRadius: BorderRadius.circular(4)),
+                        child: Text(
+                          _zoom >= _streetZoom && _where(p).isNotEmpty ? '${p.title.split(' ').first} · ${_where(p)}' : p.title.split(' ').first,
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: AppColors.ink),
+                        ),
+                      ),
+                    ],
                   ]),
                 ),
               ),
