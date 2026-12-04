@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../data/directory.dart';
 import '../../domain/area.dart';
+import '../../domain/phone.dart';
 import '../../domain/staff_import.dart';
 
 /// Adds many staff at once from a sheet: copy the rows in Excel (or open a
@@ -108,7 +109,7 @@ class _BulkImportScreenState extends State<BulkImportScreen> {
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(color: AppColors.surface, border: Border.all(color: AppColors.line), borderRadius: BorderRadius.circular(8)),
-          child: const SelectableText('email | name | employee id | designation | block | panchayat | habitation',
+          child: const SelectableText('mobile | email | name | employee id | designation | block | panchayat | habitation | zone',
               style: TextStyle(fontFamily: 'monospace', fontSize: 13)),
         ),
         Align(
@@ -123,6 +124,8 @@ class _BulkImportScreenState extends State<BulkImportScreen> {
           ),
         ),
         const Text(
+          '• Mobile or email: give at least one. With a mobile number the person signs in with an SMS code '
+          '(no email needed).\n'
           '• Designation: for example Thoomai Kavalar, OHT Operator, MNP, VP Secretary, Zonal Dy.BDO, '
           'Dy.BDO (Panchayats), Dy.BDO (Regular), BDO (Village Panchayats), BDO (Block Panchayat).\n'
           '• Area: names as in Setup → Areas. Fill only as deep as needed: block only for BDOs; '
@@ -177,7 +180,7 @@ class _BulkImportScreenState extends State<BulkImportScreen> {
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(x.name.isEmpty ? x.email : '${x.name} · ${x.email}'),
+                title: Text(x.name.isEmpty ? formatMobile(x.email) : '${x.name} · ${formatMobile(x.email)}'),
                 subtitle: Text('${x.designation.title} · ${x.areaLabel}'),
               ),
             if (r.rows.length > 100) Text('… and ${r.rows.length - 100} more.'),

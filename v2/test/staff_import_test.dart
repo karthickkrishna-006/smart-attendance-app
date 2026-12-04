@@ -62,4 +62,41 @@ void main() {
     expect(StaffSheet.designationOf('bdo_block'), Designation.bdoBlock);
     expect(StaffSheet.designationOf('Clerk'), isNull);
   });
+  test('government sheets: mobile numbers, no block column, spelling variants', () {
+    final areas = [
+      ..._areas,
+      _a('b2', 'Tirukkalukunram', AreaLevel.block, ['d', 'b2']),
+    ];
+    final r = StaffSheet(areas).read(
+      'Sl.No\tName of the Office\tDesignation\tMobile Number\tMail Id\n'
+      '1\tBDO Office Kattankolathur\tBDO VP Kattankolathur\t98765 43210\tbdo@x.in\n'
+      '2\tBDO Office Thirukalukundram\tBDO VP Thirukalukundram\t+91 9876543211\t\n'
+      '3\tBDO Office Bad\tBDO VP Kattankolathur\t12345\t\n'
+      '4\tADPA Office\tADPA\t9876543212\t\n',
+    );
+    expect(r.problems.map((p) => p.line), [4]);
+    expect(r.rows.map((x) => x.email), ['+919876543210', '+919876543211', '+919876543212']);
+    expect(r.rows[0].designation, Designation.bdoVillage);
+    expect(r.rows[0].areaIds, ['b']);
+    expect(r.rows[1].areaIds, ['b2']);
+    expect(r.rows[2].designation, Designation.districtMonitor);
+    expect(r.rows[2].areaIds, ['d']);
+
+    final z = StaffSheet(areas).read(
+      'S.No\tName of the Block\tZone\tDesignation\tContact Number\n'
+      '1\tThirukalukundram\tZone 2\tZonal Dy BDO\t9000000001\n',
+    );
+    expect(z.problems, isEmpty);
+    expect(z.rows.single.designation, Designation.zonalDyBdo);
+    expect(z.rows.single.areaIds, ['b2']);
+    expect(z.rows.single.name, 'Zone 2 · Tirukkalukunram · ' + Designation.zonalDyBdo.title);
+
+    final v = StaffSheet(areas).read(
+      'Sl.No\tName of the Block\tName of the Village Panchayat\tDesignation\tName of the Panchayat Secretary\tContact Number\n'
+      '1\tKattankolathur\tUrapakkam\tVP Secretary\tRavi\t9000000002\n',
+    );
+    expect(v.problems, isEmpty);
+    expect(v.rows.single.name, 'Ravi');
+    expect(v.rows.single.areaIds, ['p']);
+  });
 }

@@ -1,5 +1,6 @@
 import 'area.dart';
 import 'designations.dart';
+import 'phone.dart';
 
 /// One person read from a staff sheet, ready to be pre-registered.
 class ImportRow {
@@ -47,8 +48,11 @@ class ImportResult {
 /// Reads a staff sheet pasted from Excel (tab-separated) or a CSV file.
 ///
 /// Columns, found by the heading row (any order, any case):
-/// email, name, employee id, designation, block, panchayat, habitation.
-/// Without a heading row they are taken in that order.
+/// mobile, email, name, employee id, designation, block, panchayat, habitation,
+/// zone. A person needs a mobile number OR an email (the mobile number wins
+/// when both are given: it is the sign-in ID for the SMS code).
+/// Without a heading row the first seven are taken as: email, name,
+/// employee id, designation, block, panchayat, habitation.
 ///
 /// The area is the deepest of block / panchayat / habitation that is filled
 /// in. Several panchayats or habitations can be given separated by ";"
@@ -62,7 +66,7 @@ class StaffSheet {
   }
 
   static const maxAreas = 15;
-  static const template = 'email\tname\temployee id\tdesignation\tblock\tpanchayat\thabitation';
+  static const template = 'mobile\temail\tname\temployee id\tdesignation\tblock\tpanchayat\thabitation';
 
   final _children = <String?, List<AreaNode>>{};
   late final List<AreaNode> _roots;
@@ -101,9 +105,39 @@ class StaffSheet {
     'bdobp': Designation.bdoBlock,
     'districtmonitor': Designation.districtMonitor,
     'districtmonitoring': Designation.districtMonitor,
+    'adpa': Designation.districtMonitor,
+    'adpaoffice': Designation.districtMonitor,
   };
 
-  static Designation? designationOf(String s) => _aliases[_norm(s)];
+  /// Official sheets spell some blocks differently from the LGD list.
+  static const _blockSpellings = <String, String>{
+    'thirukalukundram': 'tirukkalukunram',
+    'thirukkalukundram': 'tirukkalukunram',
+    'tirukalukundram': 'tirukkalukunram',
+    'tirukazhukundram': 'tirukkalukunram',
+    'thirukazhukundram': 'tirukkalukunram',
+    'chitamur': 'chithamur',
+    'latur': 'lathur',
+    'maduranthakam': 'madurantakam',
+  };
+
+  static String _blockNorm(String s) {
+    final n = _norm(s);
+    return _blockSpellings[n] ?? n;
+  }
+
+  /// "BDO VP Acharapakkam" is the BDO (Village Panchayats) of that block:
+  /// an exact name first, then the longest known name the text starts with.
+  static Designation? designationOf(String s) {
+    final n = _norm(s);
+    final exact = _aliases[n];
+    if (exact != null) return exact;
+    String? best;
+    for (final k in _aliases.keys) {
+      if (k.length >= 4 && n.startsWith(k) && (best == null || k.length > best.length)) best = k;
+    }
+    return best == null ? null : _aliases[best];
+  }
 
   static List<String> _split(String line) {
     if (line.contains('\t')) return line.split('\t').map((c) => c.trim()).toList();
@@ -136,6 +170,9 @@ class StaffSheet {
   static String? _columnOf(String heading) {
     final h = _norm(heading);
     if (h.contains('mail')) return 'email';
+    if (h.contains('mobile') || h.contains('phone') || h.contains('contact') || h == 'cell') return 'mobile';
+    if (h.contains('secretary') || h.contains('officername')) return 'name';
+    if (h == 'zone') return 'zone';
     if (h.contains('employee') || h == 'empid' || h == 'id') return 'employee';
     if (h.contains('designation') || h.contains('stafftype') || h == 'job' || h == 'post' || h == 'role') return 'designation';
     if (h.contains('habitation') || h == 'village' || h == 'hamlet') return 'habitation';
@@ -147,8 +184,32 @@ class StaffSheet {
 
   AreaNode? _find(List<AreaNode> among, String name) {
     final n = _norm(name);
+    final alt = _blockNorm(name);
     for (final a in among) {
-      if (_norm(a.name) == n) return a;
+      final an = _norm(a.name);
+      if (an == n || an == alt) return a;
+    }
+    return null;
+  }
+
+  /// A block named inside some text ("BDO VP Acharapakkam"), for sheets that
+  /// have no block column.
+  AreaNode? _blockIn(String text) {
+    final t = _norm(text);
+    if (t.isEmpty) return null;
+    for (final r in _roots) {
+      for (final b in _children[r.id] ?? const <AreaNode>[]) {
+        final bn = _norm(b.name);
+        if (bn.isNotEmpty && t.contains(bn)) return b;
+      }
+    }
+    for (final e in _blockSpellings.entries) {
+      if (t.contains(e.key)) {
+        for (final r in _roots) {
+          final f = _find(_children[r.id] ?? const [], e.value);
+          if (f != null) return f;
+        }
+      }
     }
     return null;
   }
@@ -171,7 +232,7 @@ class StaffSheet {
         final c = _columnOf(head[i]);
         if (c != null) found.putIfAbsent(c, () => i);
       }
-      if (found.containsKey('email')) {
+      if (found.containsKey('email') || found.containsKey('mobile')) {
         map = found;
         start = firstFilled + 1;
       }
@@ -187,9 +248,21 @@ class StaffSheet {
         return at == null || at >= c.length ? '' : c[at].trim();
       }
 
-      final email = cell('email').toLowerCase();
-      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-        problems.add(ImportProblem(line, email.isEmpty ? 'No email.' : '"$email" is not a valid email.'));
+      // Sign-in ID: the mobile number if given, else the email.
+      final mobileText = cell('mobile');
+      final mobile = mobileText.isEmpty ? null : normalizeIndianMobile(mobileText);
+      final mail = cell('email').toLowerCase();
+      final mailOk = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(mail);
+      final String email;
+      if (mobile != null) {
+        email = mobile;
+      } else if (mobileText.isNotEmpty && !mailOk) {
+        problems.add(ImportProblem(line, '"$mobileText" is not a valid 10-digit mobile number.'));
+        continue;
+      } else if (mailOk) {
+        email = mail;
+      } else {
+        problems.add(ImportProblem(line, mail.isEmpty ? 'No mobile number or email.' : '"$mail" is not a valid email.'));
         continue;
       }
       if (!seen.add(email)) {
@@ -207,7 +280,12 @@ class StaffSheet {
       }
 
       // Area: district → block → panchayat(s) → habitation(s).
-      final block = cell('block');
+      var block = cell('block');
+      if (block.isEmpty) {
+        // No block column (for example the BDO sheet): take it from the text.
+        final inText = _blockIn('${cell('designation')} ${cell('name')}');
+        if (inText != null) block = inText.name;
+      }
       final panchayats = cell('panchayat').split(';').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
       final habitations = cell('habitation').split(';').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
       List<AreaNode> picked;
@@ -226,7 +304,7 @@ class StaffSheet {
           b ??= _find(_children[r.id] ?? const [], block);
         }
         if (b == null) {
-          problems.add(ImportProblem(line, 'Block "$block" not found.'));
+          problems.add(ImportProblem(line, 'Block "$block" not found in the official list.'));
           continue;
         }
         picked = [b];
@@ -275,7 +353,9 @@ class StaffSheet {
       rows.add(ImportRow(
         line: line,
         email: email,
-        name: cell('name'),
+        name: cell('name').isNotEmpty
+            ? cell('name')
+            : [if (cell('zone').isNotEmpty) cell('zone'), if (trail.isNotEmpty) trail.first, job.title].join(' · '),
         employeeId: cell('employee'),
         designation: job,
         areaIds: [for (final a in picked) a.id],
