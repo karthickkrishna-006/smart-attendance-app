@@ -421,11 +421,13 @@ class _OsmMapState extends State<_OsmMap> {
           initialCenter: _ll(v.center),
           initialZoom: v.zoom,
           maxZoom: 19,
+          // No two-finger rotation: north stays up, so labels stay level.
+          interactionOptions: const fm.InteractionOptions(flags: fm.InteractiveFlag.all & ~fm.InteractiveFlag.rotate),
           onPositionChanged: (camera, _) => _onZoom(camera.zoom),
           onTap: v.onMapTap == null ? null : (_, p) => v.onMapTap!(GeoPoint2(p.latitude, p.longitude)),
         ),
         children: [
-          fm.TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'in.cit.smartattendance.v2', maxNativeZoom: 19),
+          fm.TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'in.cit.smartattendance.v2', maxNativeZoom: 19, keepBuffer: 4, panBuffer: 1),
           fm.PolygonLayer(polygons: [
             for (final a in v.areas.where((a) => a.ring.length >= 3))
               fm.Polygon(points: [for (final p in a.ring) _ll(p)], color: a.fill, borderColor: a.stroke, borderStrokeWidth: 2.5),
