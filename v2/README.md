@@ -7,7 +7,7 @@ Android app (Flutter) with a Firebase backend for field workers and the officers
 - **What is not done or not verified:** see [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md)
 - **Village panchayat and block staff, GPS photo attendance:** see [docs/STAFF-AND-ROLES.md](docs/STAFF-AND-ROLES.md)
 - **Real streets, cleaning zones, automatic check-in/check-out:** see [docs/STREET-SETUP.md](docs/STREET-SETUP.md)
-- **Mappls map (main map) and its licence:** see [docs/MAPPLS-SETUP.md](docs/MAPPLS-SETUP.md)
+- **Map (OpenStreetMap):** see [docs/MAP-SETUP.md](docs/MAP-SETUP.md)
 - **Google Maps (optional alternative):** see [docs/GOOGLE-MAPS-SETUP.md](docs/GOOGLE-MAPS-SETUP.md)
 - **Sample district and live simulation (demonstrations):** Setup → Sample district; data in `Smart-Attendance-SAMPLE-Data.xlsx`
 

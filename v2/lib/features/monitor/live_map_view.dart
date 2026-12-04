@@ -9,16 +9,11 @@ import 'package:latlong2/latlong.dart' as ll;
 
 import '../../app/theme.dart';
 import '../../domain/geo.dart';
-import 'mappls_engine.dart';
 
 /// Google Maps is used when the build has a Maps API key
 /// (`--dart-define=GOOGLE_MAPS=true`, set by the CI workflow when the
 /// MAPS_API_KEY secret exists); otherwise OpenStreetMap.
 const bool kGoogleMaps = bool.fromEnvironment('GOOGLE_MAPS');
-
-/// Mappls (MapmyIndia) is used when the build includes the Mappls SDK and the
-/// app's licence files (the "Build v2 with Mappls" workflow).
-const bool kMappls = bool.fromEnvironment('MAPPLS');
 
 const _meBlue = Color(0xFF1A73E8);
 
@@ -89,7 +84,7 @@ class LiveMapController {
   void Function(List<GeoPoint2> points)? _fit;
   void Function(bool zoomIn)? _zoom;
 
-  /// For map engines in other files (the Mappls engine).
+  /// For map engines in other files.
   void bind({
     required void Function(GeoPoint2 at, double zoom) move,
     required void Function(List<GeoPoint2> points) fit,
@@ -145,7 +140,6 @@ class LiveMapView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (kMappls && kMapplsAvailable) return buildMapplsMap(this);
     return kGoogleMaps ? _GoogleMap(view: this) : _OsmMap(view: this);
   }
 }
