@@ -349,6 +349,16 @@ class Strings {
     'howStep1': 'Tap Start duty when you reach your work area.',
     'howStep2': 'Take your GPS photo for attendance at the times shown.',
     'howStep3': 'Do your tasks and send a photo report. Tap Stop duty when you finish.',
+    'locAllowTitle': 'Allow location',
+    'locAllowBody': 'This app needs your location while you are on duty, so your supervisor can see that you are at work.\n\nOn the next screen, tap "While using the app" and then "Allow".',
+    'locAllow': 'Allow',
+    'locOffTitle': 'Turn on location',
+    'locOffBody': 'Your phone\'s location (GPS) is switched off. Turn it on, then tap Start duty again.',
+    'locBlockedTitle': 'Location is blocked',
+    'locBlockedBody': 'Location was refused earlier. Tap "Open settings", then Permissions → Location → "Allow only while using the app". Come back and tap Start duty.',
+    'moreWord': 'More',
+    'escNewSub': 'Report a problem to your supervisor',
+    'howStep4': 'If tracking stops, open your phone settings and allow this app to run in the background.',
   };
 
   static const _ta = <String, String>{
@@ -680,6 +690,16 @@ class Strings {
     'howStep1': 'பணி இடத்துக்கு வந்ததும் "பணியைத் தொடங்கு" என்பதைத் தட்டுங்கள்.',
     'howStep2': 'காட்டப்படும் நேரங்களில் வருகைக்கான GPS புகைப்படம் எடுங்கள்.',
     'howStep3': 'பணிகளைச் செய்து புகைப்பட அறிக்கை அனுப்புங்கள். முடிந்ததும் "பணியை நிறுத்து" என்பதைத் தட்டுங்கள்.',
+    'locAllowTitle': 'இருப்பிடத்தை அனுமதிக்கவும்',
+    'locAllowBody': 'நீங்கள் பணியில் இருக்கும்போது இந்தச் செயலிக்கு உங்கள் இருப்பிடம் தேவை; அப்போதுதான் உங்கள் மேற்பார்வையாளர் நீங்கள் பணியில் இருப்பதைப் பார்க்க முடியும்.\n\nஅடுத்த திரையில் "செயலியைப் பயன்படுத்தும்போது" என்பதைத் தட்டி, பிறகு "அனுமதி" என்பதைத் தட்டுங்கள்.',
+    'locAllow': 'அனுமதி',
+    'locOffTitle': 'இருப்பிடத்தை இயக்குங்கள்',
+    'locOffBody': 'உங்கள் தொலைபேசியின் இருப்பிடம் (GPS) அணைக்கப்பட்டுள்ளது. அதை இயக்கிவிட்டு, மீண்டும் "பணியைத் தொடங்கு" என்பதைத் தட்டுங்கள்.',
+    'locBlockedTitle': 'இருப்பிடம் தடுக்கப்பட்டுள்ளது',
+    'locBlockedBody': 'இருப்பிடம் முன்பு மறுக்கப்பட்டது. "அமைப்புகளைத் திற" என்பதைத் தட்டி, அனுமதிகள் → இருப்பிடம் → "செயலியைப் பயன்படுத்தும்போது மட்டும் அனுமதி" என்பதைத் தேர்ந்தெடுங்கள். திரும்பி வந்து "பணியைத் தொடங்கு" என்பதைத் தட்டுங்கள்.',
+    'moreWord': 'மேலும்',
+    'escNewSub': 'உங்கள் மேற்பார்வையாளருக்கு ஒரு சிக்கலைத் தெரிவிக்கவும்',
+    'howStep4': 'கண்காணிப்பு நின்றுவிட்டால், தொலைபேசி அமைப்புகளைத் திறந்து இந்தச் செயலியைப் பின்னணியில் இயங்க அனுமதியுங்கள்.',
   };
 
   /// Keys present in English but missing in Tamil (checked by a unit test).

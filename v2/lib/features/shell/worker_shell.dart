@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator, LocationPermission;
 
 import '../../app/strings.dart';
 import '../../app/theme.dart';
@@ -79,19 +80,57 @@ class _WorkerHomeState extends State<_WorkerHome> {
             borderRadius: BorderRadius.circular(16),
             onTap: onTap,
             child: Container(
-              height: 118,
+              height: 124,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.line)),
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(icon, color: color, size: 34),
                 const SizedBox(height: 6),
-                Text(title, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                Text(value, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 13)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(title, textAlign: TextAlign.center, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+                Text(value, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 12.5, height: 1.2)),
               ]),
             ),
           ),
         ),
       );
+
+  /// Before Start duty: makes sure location can be used. Shows a plain popup
+  /// (in the worker's language) and, on "Allow", the phone's own permission
+  /// box opens. Returns true when duty may start now.
+  Future<bool> _readyForLocation(BuildContext context, Strings s) async {
+    Future<bool?> ask(String title, String body, String action) => showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            icon: const Icon(Icons.location_on, size: 40, color: AppColors.green),
+            title: Text(title, textAlign: TextAlign.center),
+            content: Text(body, style: const TextStyle(fontSize: 16, height: 1.4)),
+            actionsAlignment: MainAxisAlignment.spaceBetween,
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text(s.t('cancel'))),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(140, 48)),
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(action, style: const TextStyle(fontSize: 17)),
+              ),
+            ],
+          ),
+        );
+
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      if (await ask(s.t('locOffTitle'), s.t('locOffBody'), s.t('openSettings')) == true) await Location.openSettings('service_off');
+      return false;
+    }
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) return true;
+    if (permission == LocationPermission.deniedForever) {
+      if (await ask(s.t('locBlockedTitle'), s.t('locBlockedBody'), s.t('openSettings')) == true) await Location.openSettings('denied_forever');
+      return false;
+    }
+    return await ask(s.t('locAllowTitle'), s.t('locAllowBody'), s.t('locAllow')) == true;
+  }
 
   Future<void> _confirmStop(BuildContext context, Strings s) async {
     final ok = await showDialog<bool>(
@@ -194,11 +233,17 @@ class _WorkerHomeState extends State<_WorkerHome> {
                           onPressed: noArea
                               ? null
                               : () async {
+                                  // A clear popup first; then the phone's own "Allow location" box.
+                                  if (!await _readyForLocation(context, s)) return;
                                   try {
                                     await duty.start(session);
                                     showToast(s.t('dutyStarted'), kind: ToastKind.success);
                                   } on LocationProblem catch (e) {
-                                    showToast(e.message, kind: ToastKind.error);
+                                    if (e.code == 'denied_forever' || e.code == 'service_off') {
+                                      if (context.mounted) await _readyForLocation(context, s);
+                                    } else {
+                                      showToast(e.message, kind: ToastKind.error);
+                                    }
                                   } catch (e) {
                                     showToast('$e', kind: ToastKind.error);
                                   }
@@ -206,31 +251,6 @@ class _WorkerHomeState extends State<_WorkerHome> {
                           icon: const Icon(Icons.play_arrow),
                           label: Text(s.t('startDuty'), style: const TextStyle(fontSize: 17)),
                         ),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.phonelink_setup, size: 18),
-                    label: Text(s.t('phoneSetup')),
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        title: Text(s.t('phoneSetup')),
-                        content: SingleChildScrollView(child: Text(s.t('phoneSetupBody'), style: const TextStyle(height: 1.4))),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(c), child: Text(s.t('cancel'))),
-                          FilledButton(
-                            style: FilledButton.styleFrom(minimumSize: const Size(120, 44)),
-                            onPressed: () {
-                              Navigator.pop(c);
-                              Location.openSettings('denied');
-                            },
-                            child: Text(s.t('openSettings')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ),
               ]),
             ),
@@ -265,7 +285,7 @@ class _WorkerHomeState extends State<_WorkerHome> {
           title: Text(s.t('howTitle'), style: const TextStyle(fontWeight: FontWeight.w700)),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           children: [
-            for (final (i, key) in const ['howStep1', 'howStep2', 'howStep3'].indexed)
+            for (final (i, key) in const ['howStep1', 'howStep2', 'howStep3', 'howStep4'].indexed)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -279,7 +299,10 @@ class _WorkerHomeState extends State<_WorkerHome> {
       ),
       const SizedBox(height: 12),
       Card(
-        child: Column(children: [
+        child: ExpansionTile(
+          leading: const Icon(Icons.more_horiz, color: AppColors.muted),
+          title: Text(s.t('moreWord'), style: const TextStyle(fontWeight: FontWeight.w700)),
+          children: [
           ListTile(
             leading: const Icon(Icons.edit_calendar_outlined, color: AppColors.indigo),
             title: Text(s.t('corrections')),
@@ -289,17 +312,17 @@ class _WorkerHomeState extends State<_WorkerHome> {
               builder: (_) => Scaffold(appBar: AppBar(), body: CorrectionsScreen(session: session)),
             )),
           ),
-          const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.outbound_outlined, color: AppColors.turmeric),
             title: Text(s.t('escNew')),
-            subtitle: Text(s.t('escMine')),
+            subtitle: Text(s.t('escNewSub')),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => Scaffold(appBar: AppBar(), body: EscalationsScreen(session: session)),
             )),
           ),
-        ]),
+          ],
+        ),
       ),
       const SizedBox(height: 12),
       Card(
