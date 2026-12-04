@@ -143,7 +143,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
           builder: (_) => BulkImportScreen(dir: dir, existingEmails: {for (final p in people) '${p['email']}'}),
         )),
         icon: const Icon(Icons.upload_file_outlined),
-        label: const Text('Import sheet'),
+        label: const Text('Import many from an Excel sheet'),
       );
 
   @override
@@ -179,15 +179,13 @@ class _PeopleScreenState extends State<PeopleScreen> {
               : Column(children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                    child: Row(children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _q,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search name, email or ID', isDense: true),
-                        ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      TextField(
+                        controller: _q,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search name, mobile, email or ID', isDense: true),
                       ),
-                      if (!_isOrgAdmin) ...[const SizedBox(width: 8), _importButton(context, dir, people)],
+                      if (!_isOrgAdmin) ...[const SizedBox(height: 8), _importButton(context, dir, people)],
                     ]),
                   ),
                   Padding(
