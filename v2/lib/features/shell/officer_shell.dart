@@ -19,6 +19,8 @@ import '../monitor/street_screens.dart';
 import '../staff/street_mapping_screen.dart';
 import '../staff/staff_screens.dart';
 import '../work/officer_work_screens.dart';
+import '../corrections/corrections_screen.dart';
+import '../escalations/escalations_screen.dart';
 import '../profile/profile_screen.dart';
 import '../setup/people_screen.dart';
 import '../setup/admin_home.dart';
@@ -62,6 +64,8 @@ class _OfficerShellState extends State<OfficerShell> {
     Section.streetVisits: Icons.alt_route,
     Section.adminHome: Icons.dashboard_outlined,
     Section.streetMapping: Icons.edit_road,
+    Section.corrections: Icons.edit_calendar_outlined,
+    Section.escalations: Icons.outbound_outlined,
     Section.profile: Icons.person_outline,
   };
 
@@ -82,6 +86,8 @@ class _OfficerShellState extends State<OfficerShell> {
         Section.streetVisits => 'streetVisits',
         Section.adminHome => 'adminHome',
         Section.streetMapping => 'streetMapping',
+        Section.corrections => 'corrections',
+        Section.escalations => 'escalations',
         Section.profile => 'profile',
         _ => 'home',
       };
@@ -114,6 +120,10 @@ class _OfficerShellState extends State<OfficerShell> {
         return PhotoAttendanceScreen(key: ValueKey(role), session: session);
       case Section.messages:
         return MessagesScreen(key: ValueKey(role), session: session);
+      case Section.corrections:
+        return CorrectionsScreen(key: ValueKey(role), session: session);
+      case Section.escalations:
+        return EscalationsScreen(key: ValueKey(role), session: session);
       case Section.streetMapping:
         return StreetMappingScreen(key: ValueKey(role), session: session);
       case Section.streetVisits:
@@ -155,7 +165,7 @@ class _OfficerShellState extends State<OfficerShell> {
     ];
     // Menu in groups (each role still sees only its own sections).
     final groups = <(String, List<Section>)>[
-      (s.t('menuToday'), [Section.adminHome, Section.overview, Section.liveMonitoring, Section.attendance, Section.streetVisits, Section.alerts]),
+      (s.t('menuToday'), [Section.adminHome, Section.overview, Section.liveMonitoring, Section.attendance, Section.corrections, Section.streetVisits, Section.alerts, Section.escalations]),
       (s.t('menuWork'), [Section.tasks, Section.fieldActivities]),
       (s.t('menuMapping'), [Section.streetMapping, Section.employees, Section.setup]),
       (s.t('menuReports'), [Section.coverage, Section.reports, Section.auditLog]),

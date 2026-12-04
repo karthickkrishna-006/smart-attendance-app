@@ -833,3 +833,239 @@ test('VP Secretaries (supervisors) map streets, street boundaries and cleaning z
   await assertFails(deleteDoc(doc(as('sup2', 'sup2@x.in').db, 'cleaningZones/zs1')));
   await assertSucceeds(deleteDoc(doc(sup.db, 'cleaningZones/zs1')));
 });
+
+// ============================================== attendance corrections & escalations
+// New users (so earlier tests are unaffected): sv1 supervisor / of1 officer / zn1 zonal / oa3 org admin
+// (all over block b1), of2 officer of block b2, co1 collector.
+beforeEach(async () => {
+  const ra = (uid, role, extra = {}) => ({ uid, role, areaIds: [], active: true, source: 'admin', grantedBy: 'adm', ...extra });
+  const person = async (uid, role, name, extra = {}) => {
+    await seed(`accounts/${uid}`, { email: `${uid}@x.in`, status: 'active', displayName: name });
+    await seed(`roleAssignments/${uid}__${role}`, ra(uid, role, extra));
+  };
+  await person('sv1', 'supervisor', 'Super One', { areaIds: ['b1'] });
+  await person('of1', 'officer', 'AD One', { areaIds: ['b1'] });
+  await person('of2', 'officer', 'AD Two', { areaIds: ['b2'] });
+  await person('zn1', 'zonal_secretary', 'Zonal Uno', { areaIds: ['b1'] });
+  await person('co1', 'collector', 'Collector One', { areaIds: ['d1'] });
+  await person('oa3', 'org_admin', 'Org Admin', { orgId: 'orgA' });
+});
+
+const istAt = (offsetDays, h, m = 0) => {
+  const [y, mo, d] = istToday(offsetDays).split('-').map(Number);
+  return Timestamp.fromMillis(Date.UTC(y, mo - 1, d, h, m) - 330 * 60 * 1000);
+};
+const person = { w1: 'Worker One', sv1: 'Super One', of1: 'AD One', of2: 'AD Two', zn1: 'Zonal Uno', co1: 'Collector One', oa3: 'Org Admin' };
+const user = (uid) => as(uid, `${uid}@x.in`);
+
+const correction = (uid, extra = {}) => ({
+  uid, workerName: person[uid] ?? '', role: 'worker', designation: null, date: istToday(1), orgId: 'orgA', areaPath: ['d1', 'b1'],
+  kind: 'missed_check_in', reason: 'My phone was switched off at the gate',
+  requestedCheckIn: istAt(1, 9, 5), requestedCheckOut: null, status: 'pending', createdAt: serverTimestamp(), ...extra,
+});
+const cid = (uid, n = 1, offset = 1) => `${uid}_${istToday(offset)}_${n}`;
+const decide = (who, id, data = {}) => updateDoc(doc(who.db, `correctionRequests/${id}`), {
+  status: 'approved', reviewNote: '', reviewedBy: who.uid, reviewedByName: person[who.uid] ?? '', reviewedAt: serverTimestamp(), ...data,
+});
+
+test('corrections: a person requests a fix for their OWN last 7 days; honest, bounded, never pre-approved', async () => {
+  const w = user('w1');
+  const put = (id, data) => setDoc(doc(w.db, `correctionRequests/${id}`), data);
+  await assertFails(put(cid('w1'), correction('w1', { status: 'approved' })));                        // not pre-approved
+  await assertFails(put(cid('w1'), correction('w1', { requestedCheckIn: null })));                    // "missed check-in" needs the time
+  await assertFails(put(cid('w1'), correction('w1', { reason: 'late' })));                            // reason too short
+  await assertFails(put(cid('w1'), correction('w1', { requestedCheckIn: istAt(2, 9) })));             // time on another day
+  await assertFails(put(cid('w1'), correction('w1', { kind: 'missed_check_out', requestedCheckIn: null, requestedCheckOut: istAt(0, 23, 59) }))); // wrong day / future
+  await assertFails(put(cid('w1'), correction('w1', { requestedCheckOut: istAt(1, 8, 0) })));         // out before in
+  await assertFails(put(cid('w1'), correction('w1', { date: istToday(8) })));                         // older than 7 days
+  await assertFails(put(`w1_${istToday(8)}_1`, correction('w1', { date: istToday(8), requestedCheckIn: istAt(8, 9) })));
+  await assertFails(put(cid('w1', 4), correction('w1')));                                             // at most 3 per day
+  await assertFails(put(cid('w1'), correction('w1', { workerName: 'Someone Else' })));                // fake name
+  await assertFails(put(cid('w1'), correction('w1', { role: 'officer' })));                           // not a requester role
+  await assertFails(put(cid('w1'), correction('w1', { areaPath: ['d1', 'b2'] })));                    // not their area
+  await assertFails(put(cid('w1'), correction('w1', { orgId: 'orgB' })));                             // other organisation
+  await assertFails(setDoc(doc(user('w2').db, `correctionRequests/${cid('w1')}`), correction('w1')));  // someone else's id and uid
+  await assertSucceeds(put(cid('w1'), correction('w1')));
+  await assertSucceeds(put(cid('w1', 2), correction('w1', { kind: 'wrong_time', requestedCheckIn: null, requestedCheckOut: istAt(1, 17, 30) })));
+  // A supervisor (VP Secretary / MNP) asks for their own.
+  await assertSucceeds(setDoc(doc(user('sv1').db, `correctionRequests/${cid('sv1')}`),
+    correction('sv1', { role: 'supervisor', orgId: null })));
+});
+
+test('corrections: the area of an existing attendance record is used; officers and the person read, others do not', async () => {
+  await seed(`attendanceSessions/w1_${istToday(1)}`, { uid: 'w1', date: istToday(1), areaPath: ['d1', 'b1', 'p1'], orgId: 'orgA', checkIn: { status: 'flagged' } });
+  const w = user('w1');
+  await assertFails(setDoc(doc(w.db, `correctionRequests/${cid('w1')}`), correction('w1')));          // path differs from the day's record
+  await assertSucceeds(setDoc(doc(w.db, `correctionRequests/${cid('w1')}`), correction('w1', { areaPath: ['d1', 'b1', 'p1'] })));
+  for (const who of ['w1', 'of1', 'zn1', 'sv1', 'co1', 'oa3']) await assertSucceeds(getDoc(doc(user(who).db, `correctionRequests/${cid('w1')}`)));
+  for (const who of ['w2', 'of2']) await assertFails(getDoc(doc(user(who).db, `correctionRequests/${cid('w1')}`)));
+  await assertFails(getDoc(doc(as('sup2', 'sup2@x.in').db, `correctionRequests/${cid('w1')}`)));     // supervisor of another block
+  await assertSucceeds(getDocs(query(collection(user('of1').db, 'correctionRequests'), where('areaPath', 'array-contains', 'b1'))));
+  await assertFails(getDocs(query(collection(user('of2').db, 'correctionRequests'), where('areaPath', 'array-contains', 'b1'))));
+});
+
+test('corrections: only an officer / Zonal Secretary of the area decides, once; a rejection needs a reason; the person may withdraw', async () => {
+  for (const id of ['w1_a', 'w1_b', 'w1_c', 'w1_d']) await seed(`correctionRequests/${id}`, { ...correction('w1'), createdAt: Timestamp.now() });
+  await assertFails(decide(user('w1'), 'w1_a'));                                                      // never on their own request
+  await assertFails(decide(user('sv1'), 'w1_a'));                                                     // supervisors request, they do not decide
+  await assertFails(decide(user('of2'), 'w1_a'));                                                     // officer of another block
+  await assertFails(decide(user('co1'), 'w1_a'));                                                     // the Collector monitors only
+  await assertFails(decide(user('oa3'), 'w1_a'));
+  await assertFails(decide(user('of1'), 'w1_a', { reviewedBy: 'zn1' }));                              // fake reviewer
+  await assertFails(decide(user('of1'), 'w1_a', { reviewedByName: 'The Collector' }));                // fake name
+  await assertFails(decide(user('of1'), 'w1_a', { status: 'pending' }));
+  await assertFails(decide(user('of1'), 'w1_a', { reason: 'I changed the reason' }));                 // the request itself never changes
+  await assertFails(decide(user('of1'), 'w1_a', { status: 'rejected', reviewNote: '' }));             // rejection needs a reason
+  await assertSucceeds(decide(user('of1'), 'w1_a'));
+  await assertFails(decide(user('zn1'), 'w1_a'));                                                     // decided once
+  await assertSucceeds(decide(user('zn1'), 'w1_b', { status: 'rejected', reviewNote: 'Camera shows you were absent' }));
+  await assertFails(updateDoc(doc(user('w1').db, 'correctionRequests/w1_a'), { status: 'withdrawn', withdrawnAt: serverTimestamp() })); // too late
+  await assertSucceeds(updateDoc(doc(user('w1').db, 'correctionRequests/w1_c'), { status: 'withdrawn', withdrawnAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(user('w2').db, 'correctionRequests/w1_d'), { status: 'withdrawn', withdrawnAt: serverTimestamp() })); // not theirs
+  await assertFails(deleteDoc(doc(user('w1').db, 'correctionRequests/w1_d')));
+  await assertFails(deleteDoc(doc(user('of1').db, 'correctionRequests/w1_d')));
+});
+
+test('corrections: on approval the same batch stamps the agreed times on the day\'s record, once, never rewriting the check-in', async () => {
+  const sid = `w1_${istToday(1)}`;
+  await seed(`attendanceSessions/${sid}`, { uid: 'w1', date: istToday(1), areaPath: ['d1', 'b1'], orgId: 'orgA', checkIn: { status: 'flagged', late: true } });
+  await seed('correctionRequests/r1', { ...correction('w1', { requestedCheckOut: istAt(1, 17, 30) }), createdAt: Timestamp.now() });
+  const of = user('of1');
+  const stamp = (extra = {}) => ({
+    correction: { requestId: 'r1', checkInAt: istAt(1, 9, 5), checkOutAt: istAt(1, 17, 30), approvedBy: 'of1', approvedAt: serverTimestamp(), ...extra },
+    updatedAt: serverTimestamp(),
+  });
+  const approveWith = (stampData, approve = true) => {
+    const b = writeBatch(of.db);
+    if (approve) b.update(doc(of.db, 'correctionRequests/r1'), {
+      status: 'approved', reviewNote: '', reviewedBy: 'of1', reviewedByName: 'AD One', reviewedAt: serverTimestamp(),
+    });
+    b.update(doc(of.db, `attendanceSessions/${sid}`), stampData);
+    return b.commit();
+  };
+  await assertFails(approveWith(stamp(), false));                                                     // stamp without approving the request
+  await assertFails(approveWith(stamp({ checkInAt: istAt(1, 7, 0) })));                               // times differ from what was agreed
+  await assertFails(approveWith(stamp({ approvedBy: 'zn1' })));
+  await assertFails(approveWith({ ...stamp(), 'checkIn.status': 'verified' }));                       // the check-in is never rewritten
+  await assertFails(updateDoc(doc(user('w1').db, `attendanceSessions/${sid}`), stamp()));            // the person cannot stamp their own
+  await assertFails(updateDoc(doc(user('sv1').db, `attendanceSessions/${sid}`), stamp({ approvedBy: 'sv1' }))); // supervisors cannot
+  await assertSucceeds(approveWith(stamp()));
+  await assertFails(approveWith(stamp()));                                                            // once
+});
+
+// ------------------------------------------------------------------ escalations
+const esc = (uid, extra = {}) => ({
+  kind: 'overdue_task', title: 'Street not swept for three days', note: 'Please look into it', areaPath: ['d1', 'b1'], orgId: 'orgA',
+  refCollection: null, refId: null, level: 'supervisor', status: 'open', date: istToday(), raisedBy: uid, raisedByName: person[uid] ?? '',
+  raisedByRole: 'worker', createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...extra,
+});
+const eid = (uid, n = 1) => `${uid}_${istToday()}_${n}`;
+const seedEsc = (id, extra = {}) => seed(`escalations/${id}`, { ...esc('w1'), createdAt: Timestamp.now(), updatedAt: Timestamp.now(), ...extra });
+const raise = (who, id, data) => setDoc(doc(who.db, `escalations/${id}`), data);
+const act = (who, id, data) => updateDoc(doc(who.db, `escalations/${id}`), {
+  updatedAt: serverTimestamp(), handledBy: who.uid, handledByName: person[who.uid] ?? '', ...data,
+});
+
+test('escalations: raised only upwards, only about the raiser\'s own scope; at most 5 a day', async () => {
+  const w = user('w1');
+  await assertFails(raise(w, eid('w1'), esc('w1', { level: 'worker' })));                             // not a level
+  await assertFails(raise(w, eid('w1', 6), esc('w1')));                                               // at most 5 a day
+  await assertFails(raise(w, eid('w1'), esc('w1', { kind: 'gossip' })));
+  await assertFails(raise(w, eid('w1'), esc('w1', { status: 'resolved' })));
+  await assertFails(raise(w, eid('w1'), esc('w1', { title: '' })));
+  await assertFails(raise(w, eid('w1'), esc('w1', { raisedByName: 'The Collector' })));
+  await assertFails(raise(w, eid('w1'), esc('w1', { areaPath: ['d1', 'b2'] })));                      // not their area
+  await assertFails(raise(w, eid('w1'), esc('w1', { orgId: 'orgB' })));
+  await assertFails(raise(user('w2'), eid('w2'), esc('w2', { orgId: 'orgB' })));                      // a worker with no area cannot target one
+  await assertFails(raise(w, `w2_${istToday()}_1`, esc('w1')));                                       // someone else's id
+  await assertSucceeds(raise(w, eid('w1'), esc('w1')));
+  await assertSucceeds(raise(w, eid('w1', 2), esc('w1', { level: 'officer', kind: 'safety' })));      // a worker may go straight to the AD
+  // Officers only upwards.
+  const sv = user('sv1');
+  const up = (level, role = 'supervisor', extra = {}) => esc('sv1', { level, raisedByRole: role, orgId: null, ...extra });
+  await assertFails(raise(sv, eid('sv1'), up('supervisor')));                                         // same level
+  await assertSucceeds(raise(sv, eid('sv1'), up('zonal_secretary')));
+  await assertFails(raise(user('zn1'), eid('zn1'), { ...up('zonal_secretary', 'zonal_secretary'), raisedBy: 'zn1', raisedByName: 'Zonal Uno' }));
+  await assertSucceeds(raise(user('zn1'), eid('zn1'), { ...up('officer', 'zonal_secretary'), raisedBy: 'zn1', raisedByName: 'Zonal Uno' }));
+  await assertFails(raise(user('of1'), eid('of1'), { ...up('officer', 'officer'), raisedBy: 'of1', raisedByName: 'AD One' }));
+  await assertSucceeds(raise(user('of1'), eid('of1'), { ...up('collector', 'officer'), raisedBy: 'of1', raisedByName: 'AD One' }));
+  await assertFails(raise(user('co1'), eid('co1'), { ...up('collector', 'collector'), raisedBy: 'co1', raisedByName: 'Collector One' })); // the top of the chain
+  await assertFails(raise(user('of2'), eid('of2'), { ...up('collector', 'officer'), raisedBy: 'of2', raisedByName: 'AD Two' }));  // area b1 is not theirs
+});
+
+test('escalations: a record it points to must exist in the same area and belong to the raiser\'s scope', async () => {
+  await seed('activities/act1', { uid: 'w1', areaPath: ['d1', 'b1'], orgId: 'orgA' });
+  await seed('activities/act2', { uid: 'w2', areaPath: ['d1', 'b1'], orgId: 'orgB' });
+  await seed('tasks/t9', { areaPath: ['d1', 'b1'], title: 'x' });
+  const w = user('w1');
+  await assertSucceeds(raise(w, eid('w1'), esc('w1', { refCollection: 'activities', refId: 'act1' })));
+  await assertFails(raise(w, eid('w1', 2), esc('w1', { refCollection: 'activities', refId: 'act2' })));      // another person's record
+  await assertSucceeds(raise(w, eid('w1', 3), esc('w1', { refCollection: 'tasks', refId: 't9' })));            // a task in their area
+  await assertFails(raise(w, eid('w1', 4), esc('w1', { refCollection: 'activities', refId: 'act1', areaPath: ['d1', 'b2'] }))); // area differs from the record
+  await assertFails(raise(w, eid('w1', 5), esc('w1', { refCollection: 'auditLog', refId: 'x' })));            // only known collections
+  // Organisation admin: only records of their own organisation, always with a record.
+  const oa = user('oa3');
+  const org = (extra = {}) => ({ ...esc('oa3'), raisedByRole: 'org_admin', level: 'officer', ...extra });
+  await assertFails(raise(oa, eid('oa3'), org()));                                                       // no record
+  await assertFails(raise(oa, eid('oa3'), org({ refCollection: 'activities', refId: 'act2' })));          // orgB's record
+  await assertSucceeds(raise(oa, eid('oa3'), org({ refCollection: 'activities', refId: 'act1' })));
+  // An officer: a record inside their own areas only.
+  await assertSucceeds(raise(user('zn1'), eid('zn1'), { ...esc('zn1'), raisedByRole: 'zonal_secretary', raisedByName: 'Zonal Uno', orgId: null,
+    level: 'officer', refCollection: 'activities', refId: 'act2' }));
+  await assertFails(raise(user('of2'), eid('of2'), { ...esc('of2'), raisedByRole: 'officer', raisedByName: 'AD Two', orgId: null,
+    level: 'collector', refCollection: 'activities', refId: 'act2' }));
+});
+
+test('escalations: each level sees what waits at ITS level in its areas, the Collector all, the raiser their own', async () => {
+  await seedEsc('e_sup', { level: 'supervisor' });
+  await seedEsc('e_zon', { level: 'zonal_secretary' });
+  await seedEsc('e_off', { level: 'officer' });
+  const area = (who, level) => getDocs(query(collection(user(who).db, 'escalations'), where('areaPath', 'array-contains', 'b1'), where('level', '==', level)));
+  await assertSucceeds(area('sv1', 'supervisor'));
+  await assertFails(area('sv1', 'zonal_secretary'));                                                     // not yet at their level
+  await assertSucceeds(area('zn1', 'zonal_secretary'));
+  await assertFails(area('zn1', 'officer'));
+  await assertSucceeds(area('of1', 'officer'));
+  await assertFails(area('of2', 'officer'));                                                             // another block
+  await assertFails(area('sup2', 'supervisor'));
+  await assertSucceeds(getDoc(doc(user('sv1').db, 'escalations/e_sup')));
+  await assertFails(getDoc(doc(user('sv1').db, 'escalations/e_off')));
+  await assertSucceeds(getDocs(collection(user('co1').db, 'escalations')));                              // the Collector: everything
+  await assertSucceeds(getDocs(collection(as('aud', 'aud@x.in').db, 'escalations')));                    // auditors: history
+  await assertSucceeds(getDocs(query(collection(user('w1').db, 'escalations'), where('raisedBy', '==', 'w1'))));
+  await assertSucceeds(getDoc(doc(user('w1').db, 'escalations/e_off')));                                 // the raiser follows it up the chain
+  await assertFails(getDoc(doc(user('w2').db, 'escalations/e_off')));
+  await assertSucceeds(getDocs(query(collection(user('oa3').db, 'escalations'), where('orgId', '==', 'orgA'))));
+  await assertFails(getDocs(query(collection(user('oa3').db, 'escalations'), where('orgId', '==', 'orgB'))));
+  await assertFails(getDocs(collection(user('w1').db, 'escalations')));                                  // no unfiltered listing for staff
+  await assertFails(getDocs(collection(admin().db, 'escalations')));                                     // the System administrator sees no operations
+});
+
+test('escalations: the person at the current level acknowledges, resolves with a note, or passes it up; never down; never their own', async () => {
+  await seedEsc('e1', { level: 'supervisor' });
+  const sv = user('sv1');
+  await assertFails(act(user('zn1'), 'e1', { status: 'acknowledged' }));                                 // not at the zonal level yet
+  await assertFails(act(user('w1'), 'e1', { status: 'acknowledged' }));                                  // the raiser cannot handle their own
+  await assertFails(act(sv, 'e1', { status: 'acknowledged', handledByName: 'Someone Else' }));
+  await assertFails(act(sv, 'e1', { status: 'acknowledged', title: 'Renamed' }));                        // the content never changes
+  await assertSucceeds(act(sv, 'e1', { status: 'acknowledged' }));
+  await assertFails(act(sv, 'e1', { status: 'resolved' }));                                              // a note is required
+  await assertFails(act(sv, 'e1', { status: 'resolved', handlerNote: 'Done', resolvedAt: Timestamp.now() })); // server time only
+  await assertFails(act(sv, 'e1', { status: 'open', level: 'supervisor', handlerNote: 'Back' }));         // not upwards
+  await assertFails(act(sv, 'e1', { status: 'open', level: 'worker', handlerNote: 'Down' }));
+  await assertFails(act(sv, 'e1', { status: 'open', level: 'zonal_secretary' }));                        // passing up needs a note
+  await assertSucceeds(act(sv, 'e1', { status: 'open', level: 'zonal_secretary', handlerNote: 'Needs the zonal team: road is blocked' }));
+  await assertFails(act(sv, 'e1', { status: 'acknowledged' }));                                          // no longer theirs
+  await assertSucceeds(act(user('zn1'), 'e1', { status: 'acknowledged' }));
+  await assertSucceeds(act(user('zn1'), 'e1', { status: 'resolved', handlerNote: 'Cleared by the panchayat', resolvedAt: serverTimestamp() }));
+  await assertFails(act(user('co1'), 'e1', { status: 'acknowledged' }));                                 // closed for good
+  await assertFails(deleteDoc(doc(user('co1').db, 'escalations/e1')));
+  // The Collector may act at any level.
+  await seedEsc('e2', { level: 'officer' });
+  await assertSucceeds(act(user('co1'), 'e2', { status: 'resolved', handlerNote: 'Taken up with the Collector', resolvedAt: serverTimestamp() }));
+  // The raiser withdraws while it is open; nobody else can.
+  await seedEsc('e3', { level: 'officer' });
+  await assertFails(updateDoc(doc(user('w2').db, 'escalations/e3'), { status: 'withdrawn', updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(user('w1').db, 'escalations/e3'), { status: 'withdrawn', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(user('w1').db, 'escalations/e2'), { status: 'withdrawn', updatedAt: serverTimestamp() })); // already resolved
+});

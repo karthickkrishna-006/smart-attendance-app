@@ -17,6 +17,18 @@ String _time(Object? t) {
   return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }
 
+/// HH:mm in India time of a stored time (the agreed times of a correction).
+String _istClock(Object? t) {
+  if (t is! Timestamp) return '–';
+  final d = t.toDate().toUtc().add(const Duration(hours: 5, minutes: 30));
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+String _correctionText(Map c, Strings s) => [
+      if (c['checkInAt'] != null) '${s.t('corrCheckInTime')}: ${_istClock(c['checkInAt'])}',
+      if (c['checkOutAt'] != null) '${s.t('corrCheckOutTime')}: ${_istClock(c['checkOutAt'])}',
+    ].join(' · ');
+
 /// The day's figures as a row of tiles. Used on the Overview and here.
 class AttendanceSummaryTiles extends StatelessWidget {
   const AttendanceSummaryTiles({super.key, required this.summary});
@@ -130,6 +142,13 @@ class _OfficerAttendanceScreenState extends State<OfficerAttendanceScreen> {
             leading: const Icon(Icons.logout),
             title: Text('${s.t('checkOutLabel')}: ${co == null ? s.t('notYet') : _time(co['at'])}'),
           ),
+          if (r['correction'] is Map)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.edit_calendar_outlined, color: AppColors.indigo),
+              title: Text(s.t('corrCorrected')),
+              subtitle: Text(_correctionText(r['correction'] as Map, s)),
+            ),
           const SizedBox(height: 8),
           Text(s.t('deviceChecked'), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         ]),

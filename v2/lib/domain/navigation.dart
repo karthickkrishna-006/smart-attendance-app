@@ -28,6 +28,9 @@ enum Section {
   messages,
   streetVisits,
   streetMapping,
+  // Attendance corrections and escalations up the chain of command.
+  corrections,
+  escalations,
   // Everyone
   profile,
 }
@@ -51,6 +54,9 @@ List<Section> sectionsFor(Role role, Policy policy) {
     if (can(Capability.dashboard)) Section.alerts,
     if (can(Capability.manageRolesAndSettings) || can(Capability.manageGeofences)) Section.setup,
     if (can(Capability.auditLogs)) Section.auditLog,
+    if (can(Capability.requestAttendanceCorrection) || can(Capability.approveAttendanceCorrection)) Section.corrections,
+    // The Collector receives escalations (top of the chain) without raising them.
+    if (can(Capability.escalate) || role == Role.collector) Section.escalations,
     Section.profile,
   ];
 }

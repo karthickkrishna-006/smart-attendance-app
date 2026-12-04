@@ -12,6 +12,8 @@ rules_version = '2';
 //   config/app                       switches (open sign-up, policy options)
 //   meta/bootstrap                   proof that the first administrator exists
 //   auditLog/{id}                    append-only record of privileged actions
+//   correctionRequests/{id}          attendance correction requests (request -> approve)
+//   escalations/{id}                 problems passed up the chain of command
 //
 // Privileged writes (roles, registrations, configuration, master data) must be
 // accompanied, in the same batch, by an auditLog entry naming that write; the
@@ -475,11 +477,30 @@ service cloud.firestore {
                 && assignment(incoming().get('role', 'worker')).data.areaIds.hasAny(incoming().areaPath)));
 
       // Check-out once; the check-in itself can never be edited.
-      allow update: if signedIn() && resource.data.uid == uid()
-        && !('checkOut' in resource.data)
-        && changed().hasOnly(['checkOut', 'updatedAt'])
-        && incoming().updatedAt == request.time
-        && validCheckOut(incoming().checkOut);
+      allow update: if (signedIn() && resource.data.uid == uid()
+          && !('checkOut' in resource.data)
+          && changed().hasOnly(['checkOut', 'updatedAt'])
+          && incoming().updatedAt == request.time
+          && validCheckOut(incoming().checkOut))
+        // An approved correction (see correctionRequests): the officer who
+        // approves it stamps the agreed times on the day's record, once, in
+        // the same batch. The original check-in and check-out stay untouched.
+        || (resource.data.uid != uid()
+          && mayApproveCorrection(resource.data.areaPath)
+          && !('correction' in resource.data)
+          && changed().hasOnly(['correction', 'updatedAt'])
+          && incoming().updatedAt == request.time
+          && incoming().correction.keys().hasOnly(['requestId', 'checkInAt', 'checkOutAt', 'approvedBy', 'approvedAt'])
+          && incoming().correction.approvedBy == uid()
+          && incoming().correction.approvedAt == request.time
+          && incoming().correction.requestId is string
+          && get(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.status == 'pending'
+          && getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.status == 'approved'
+          && getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.uid == resource.data.uid
+          && getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.date == resource.data.date
+          && getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.reviewedBy == uid()
+          && incoming().correction.checkInAt == getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.requestedCheckIn
+          && incoming().correction.checkOutAt == getAfter(/databases/$(database)/documents/correctionRequests/$(incoming().correction.requestId)).data.requestedCheckOut);
 
       allow delete: if isSysAdmin() && resource.data.get('synthetic', false) == true;
     }
@@ -877,6 +898,196 @@ service cloud.firestore {
         && incoming().order is int
         && audited('cleaningZones/' + zoneId);
       allow delete: if isSysAdmin() || mapsStreetsAt(resource.data.areaPath);
+    }
+
+    // ------------------------------------------------- attendance corrections
+    // A worker or supervisor asks to fix THEIR OWN attendance for one of the
+    // last 7 days (forgot to check in/out, wrong time, wrong place). The
+    // original check-in is never edited. An officer or Zonal Secretary
+    // covering the area approves or rejects, once. On approval the same batch
+    // may stamp the day's attendance record with the agreed times
+    // (attendanceSessions: "correction").
+    // Id: <uid>_<yyyy-MM-dd>_<1..3>, so at most 3 requests per person per day.
+    function mayApproveCorrection(path) {
+      return coversPath('officer', path) || coversPath('zonal_secretary', path);
+    }
+    function isWithinLastWeek(dateStr) {
+      let parts = dateStr.split('-');
+      return parts.size() == 3
+        && (sameIstDay(parts, istNow())
+          || sameIstDay(parts, istNow() - duration.value(1, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(2, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(3, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(4, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(5, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(6, 'd'))
+          || sameIstDay(parts, istNow() - duration.value(7, 'd')));
+    }
+    // A time that falls on the given India-time day and is not in the future.
+    function onIstDay(dateStr, t) {
+      return t is timestamp && t <= request.time && sameIstDay(dateStr.split('-'), t + duration.value(330, 'm'));
+    }
+    // The request belongs to the area of that day's attendance record, or (no
+    // record: the person never checked in) to the role's home area.
+    function correctionAreaOk(d) {
+      return (exists(/databases/$(database)/documents/attendanceSessions/$(uid() + '_' + d.date))
+              && d.areaPath == get(/databases/$(database)/documents/attendanceSessions/$(uid() + '_' + d.date)).data.areaPath)
+        || (!exists(/databases/$(database)/documents/attendanceSessions/$(uid() + '_' + d.date))
+              && roleHomePathOk(d.role, d.areaPath));
+    }
+    function correctionTimesOk(d) {
+      return (d.requestedCheckIn == null || onIstDay(d.date, d.requestedCheckIn))
+        && (d.requestedCheckOut == null || onIstDay(d.date, d.requestedCheckOut))
+        && (d.requestedCheckIn == null || d.requestedCheckOut == null || d.requestedCheckOut > d.requestedCheckIn)
+        && (d.kind != 'missed_check_in' || d.requestedCheckIn != null)
+        && (d.kind != 'missed_check_out' || d.requestedCheckOut != null)
+        && (d.kind != 'wrong_time' || d.requestedCheckIn != null || d.requestedCheckOut != null);
+    }
+    match /correctionRequests/{requestId} {
+      allow read: if (signedIn() && resource.data.get('uid', null) == uid())
+        || officerSees(resource.data);
+
+      allow create: if incoming().keys().hasOnly(['uid', 'workerName', 'role', 'designation', 'date', 'orgId', 'areaPath',
+                                                  'kind', 'reason', 'requestedCheckIn', 'requestedCheckOut', 'status', 'createdAt'])
+        && incoming().uid == uid()
+        && incoming().role in ['worker', 'supervisor']
+        && hasRole(incoming().role)
+        && incoming().get('designation', null) == assignment(incoming().role).data.get('designation', null)
+        && incoming().workerName == get(/databases/$(database)/documents/accounts/$(uid())).data.get('displayName', '')
+        && incoming().date is string && incoming().date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && isWithinLastWeek(incoming().date)
+        && requestId.matches(uid() + '_' + incoming().date + '_[1-3]')
+        && incoming().get('orgId', null) == assignment(incoming().role).data.get('orgId', null)
+        && incoming().areaPath is list
+        && correctionAreaOk(incoming())
+        && incoming().kind in ['missed_check_in', 'missed_check_out', 'wrong_time', 'wrong_location', 'other']
+        && incoming().reason is string && incoming().reason.size() >= 10 && incoming().reason.size() <= 500
+        && correctionTimesOk(incoming())
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+
+      allow update:
+        // The requester withdraws it while it is still pending.
+        if (signedIn() && resource.data.uid == uid() && resource.data.status == 'pending'
+            && changed().hasOnly(['status', 'withdrawnAt'])
+            && incoming().status == 'withdrawn'
+            && incoming().withdrawnAt == request.time)
+        // An officer / Zonal Secretary covering the area decides, once, never
+        // on their own request. A rejection needs a reason.
+        || (resource.data.status == 'pending' && resource.data.uid != uid()
+            && mayApproveCorrection(resource.data.areaPath)
+            && changed().hasOnly(['status', 'reviewNote', 'reviewedBy', 'reviewedByName', 'reviewedAt'])
+            && incoming().status in ['approved', 'rejected']
+            && incoming().reviewedBy == uid()
+            && incoming().reviewedByName == get(/databases/$(database)/documents/accounts/$(uid())).data.get('displayName', '')
+            && incoming().reviewedAt == request.time
+            && incoming().reviewNote is string && incoming().reviewNote.size() <= 500
+            && (incoming().status == 'approved' || incoming().reviewNote.size() > 0));
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------ escalations
+    // A problem passed UP the chain: Supervisor (VP Secretary / MNP) -> Zonal
+    // Secretary -> AD / BDO -> District Collector. "level" is who must act on it
+    // NOW; it can only move up. Workers raise issues about their own records or
+    // tasks in their area; organisation admins about their own workers' records.
+    // Id: <uid>_<yyyy-MM-dd>_<1..5>, so at most 5 per person per day.
+    function levelRank(l) {
+      return l == 'supervisor' ? 1 : (l == 'zonal_secretary' ? 2 : (l == 'officer' ? 3 : (l == 'collector' ? 4 : 0)));
+    }
+    function raiserRank(r) {
+      return r == 'worker' ? 0 : (r == 'org_admin' ? 1 : (r == 'supervisor' ? 1 : (r == 'zonal_secretary' ? 2 : (r == 'officer' ? 3 : 99))));
+    }
+    // Who may act on an escalation sitting at [level]: the officer of that
+    // level covering the area, or the Collector (any level).
+    function actsAtLevel(level, path) {
+      return hasRole('collector')
+        || (level == 'supervisor' && coversPath('supervisor', path))
+        || (level == 'zonal_secretary' && coversPath('zonal_secretary', path))
+        || (level == 'officer' && coversPath('officer', path));
+    }
+    function raiserCovers(role, path) {
+      return role == 'worker' ? workerCovers(path) : (role == 'org_admin' ? false : coversPath(role, path));
+    }
+    // The record it is about (if any) must exist, sit in the same area, and
+    // belong to the raiser's own scope.
+    function escalationRefOk(d) {
+      return d.refCollection in ['attendanceSessions', 'tasks', 'activities', 'photoAttendance', 'visits', 'zoneVisits']
+        && d.refId is string
+        && d.areaPath == get(/databases/$(database)/documents/$(d.refCollection)/$(d.refId)).data.areaPath
+        && ((d.raisedByRole == 'worker'
+              && (get(/databases/$(database)/documents/$(d.refCollection)/$(d.refId)).data.get('uid', null) == uid()
+                  || (d.refCollection == 'tasks' && workerCovers(d.areaPath))))
+            || (d.raisedByRole == 'org_admin'
+              && d.refCollection != 'tasks'
+              && d.get('orgId', null) != null
+              && get(/databases/$(database)/documents/$(d.refCollection)/$(d.refId)).data.get('orgId', null) == d.get('orgId', null))
+            || (d.raisedByRole in ['supervisor', 'zonal_secretary', 'officer']
+              && coversPath(d.raisedByRole, d.areaPath)));
+    }
+    function escalationScopeOk(d) {
+      return (d.areaPath.size() > 0 || d.level == 'collector')
+        && ((d.refCollection == null && d.refId == null && raiserCovers(d.raisedByRole, d.areaPath))
+            || escalationRefOk(d));
+    }
+    match /escalations/{escalationId} {
+      // Each officer sees what is waiting at THEIR level in their areas (a
+      // query must filter on level and areaPath), plus anything they raised.
+      allow read: if (signedIn() && resource.data.get('raisedBy', null) == uid())
+        || hasRole('collector')
+        || (resource.data.get('level', '') == 'supervisor' && coversPath('supervisor', resource.data.areaPath))
+        || (resource.data.get('level', '') == 'zonal_secretary' && coversPath('zonal_secretary', resource.data.areaPath))
+        || (resource.data.get('level', '') == 'officer' && coversPath('officer', resource.data.areaPath))
+        || (resource.data.get('orgId', null) != null && isOrgAdminOf(resource.data.orgId))
+        || isAuditor();
+
+      allow create: if incoming().keys().hasOnly(['kind', 'title', 'note', 'areaPath', 'orgId', 'refCollection', 'refId', 'level',
+                                                  'status', 'date', 'raisedBy', 'raisedByName', 'raisedByRole', 'createdAt', 'updatedAt'])
+        && incoming().raisedBy == uid()
+        && incoming().raisedByRole in ['worker', 'supervisor', 'zonal_secretary', 'officer', 'org_admin']
+        && hasRole(incoming().raisedByRole)
+        && incoming().raisedByName == get(/databases/$(database)/documents/accounts/$(uid())).data.get('displayName', '')
+        && incoming().get('orgId', null) == assignment(incoming().raisedByRole).data.get('orgId', null)
+        && incoming().date is string && incoming().date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && isRecentIstDate(incoming().date)
+        && escalationId.matches(uid() + '_' + incoming().date + '_[1-5]')
+        && incoming().kind in ['overdue_task', 'missed_photo', 'absent', 'attendance_flag', 'safety', 'other']
+        && incoming().title is string && incoming().title.size() > 0 && incoming().title.size() <= 120
+        && incoming().note is string && incoming().note.size() <= 500
+        && incoming().level in ['supervisor', 'zonal_secretary', 'officer', 'collector']
+        && levelRank(incoming().level) > raiserRank(incoming().raisedByRole)
+        && incoming().status == 'open'
+        && incoming().areaPath is list
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && escalationScopeOk(incoming());
+
+      allow update:
+        // The raiser withdraws it while it is still being handled.
+        if (signedIn() && resource.data.raisedBy == uid() && resource.data.status in ['open', 'acknowledged']
+            && changed().hasOnly(['status', 'updatedAt'])
+            && incoming().status == 'withdrawn'
+            && incoming().updatedAt == request.time)
+        // The person at its current level (or the Collector): acknowledge,
+        // resolve with a note, or pass it further up with a note. Never their own.
+        || (resource.data.status in ['open', 'acknowledged'] && resource.data.raisedBy != uid()
+            && actsAtLevel(resource.data.level, resource.data.areaPath)
+            && incoming().updatedAt == request.time
+            && incoming().handledBy == uid()
+            && incoming().handledByName == get(/databases/$(database)/documents/accounts/$(uid())).data.get('displayName', '')
+            && ((resource.data.status == 'open' && incoming().status == 'acknowledged'
+                  && changed().hasOnly(['status', 'updatedAt', 'handledBy', 'handledByName']))
+                || (incoming().status == 'resolved'
+                  && changed().hasOnly(['status', 'updatedAt', 'handledBy', 'handledByName', 'handlerNote', 'resolvedAt'])
+                  && incoming().handlerNote is string && incoming().handlerNote.size() > 0 && incoming().handlerNote.size() <= 500
+                  && incoming().resolvedAt == request.time)
+                || (incoming().status == 'open'
+                  && changed().hasOnly(['status', 'level', 'updatedAt', 'handledBy', 'handledByName', 'handlerNote'])
+                  && incoming().level in ['zonal_secretary', 'officer', 'collector']
+                  && levelRank(incoming().level) > levelRank(resource.data.level)
+                  && incoming().handlerNote is string && incoming().handlerNote.size() > 0 && incoming().handlerNote.size() <= 500)));
+
+      allow delete: if false;
     }
 
     // Everything else is closed.

@@ -9,6 +9,8 @@ import '../../data/duty_service.dart';
 import '../../data/location.dart';
 import '../../data/work_repository.dart';
 import '../attendance/worker_attendance_screen.dart';
+import '../corrections/corrections_screen.dart';
+import '../escalations/escalations_screen.dart';
 import '../staff/staff_screens.dart';
 import '../work/worker_work_screens.dart';
 import '../profile/profile_screen.dart';
@@ -255,6 +257,30 @@ class _WorkerHomeState extends State<_WorkerHome> {
             ]);
           },
         ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Column(children: [
+          ListTile(
+            leading: const Icon(Icons.edit_calendar_outlined, color: AppColors.indigo),
+            title: Text(s.t('corrections')),
+            subtitle: Text(s.t('corrNew')),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => Scaffold(appBar: AppBar(), body: CorrectionsScreen(session: session)),
+            )),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.outbound_outlined, color: AppColors.turmeric),
+            title: Text(s.t('escNew')),
+            subtitle: Text(s.t('escMine')),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => Scaffold(appBar: AppBar(), body: EscalationsScreen(session: session)),
+            )),
+          ),
+        ]),
       ),
       const SizedBox(height: 12),
       Card(

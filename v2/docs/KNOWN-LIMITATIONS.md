@@ -16,8 +16,6 @@
 - Photos are stored in Firestore (free plan, at most 600 KB each, 3 per report). The free Firestore storage is 1 GB in total.
 - Reports: a 7-day table with Copy (CSV text). There is no PDF or Excel export yet.
 - **Not built yet:**
-  - attendance corrections (request/approve);
-  - escalations;
   - Zonal Secretary assigning workers to streets (the System administrator does it);
   - face verification;
   - push notifications.
@@ -32,3 +30,10 @@
   - the photo-time logic is tested here (54 logic tests);
   - the new rules (designations, habitations, staff self-attendance, photo attendance, messages) have 31 emulator tests that run in CI after upload.
 - **Zonal Dy.BDO:** assign the **zone** area (one area covering their panchayats) or up to 15 panchayats individually.
+
+## Corrections and escalations (see CORRECTIONS-AND-ESCALATIONS.md)
+
+- Both run on the free plan with no server code, so there are **no push notifications**: the next person sees the item the next time they open the app.
+- An escalation never moves up by itself after a delay (that needs a server). People pass it up, or the raiser sends it to a higher level at the start.
+- An approved correction is stamped on the day's attendance record **only when that record exists**. If the person never checked in that day, the approved request itself is the record; reports must read approved `correctionRequests` for such days.
+- The rules tests for these two features run in CI (emulator). They have not been run by the person who wrote them.
