@@ -114,7 +114,7 @@ class _WorkerHomeState extends State<_WorkerHome> {
   Widget build(BuildContext context) {
     final s = Strings.of(context);
     final name = niceName((session.account?['displayName'] as String?)?.trim());
-    final first = name.isEmpty ? (session.user?.email ?? '') : name.split(RegExp(r'\s+')).first;
+    final first = name.isEmpty ? (session.user?.email ?? session.user?.phoneNumber ?? '') : name.split(RegExp(r'\s+')).first;
     final noArea = (session.current?.areaIds ?? const []).isEmpty;
     String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 32), children: [
@@ -256,6 +256,25 @@ class _WorkerHomeState extends State<_WorkerHome> {
                   () => widget.onOpenTab(3)),
             ]);
           },
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: ExpansionTile(
+          leading: const Icon(Icons.help_outline, color: AppColors.green),
+          title: Text(s.t('howTitle'), style: const TextStyle(fontWeight: FontWeight.w700)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          children: [
+            for (final (i, key) in const ['howStep1', 'howStep2', 'howStep3'].indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  CircleAvatar(radius: 14, backgroundColor: AppColors.green, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(s.t(key), style: const TextStyle(fontSize: 16, height: 1.35))),
+                ]),
+              ),
+          ],
         ),
       ),
       const SizedBox(height: 12),

@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../data/auth_service.dart';
 import '../../data/session_controller.dart';
+import 'phone_login.dart';
 
 /// Google first (one big button); e-mail and password behind a link, mainly
 /// for staff accounts that are not Gmail.
@@ -81,10 +82,19 @@ class _SignInScreenState extends State<SignInScreen> {
                   const SizedBox(height: 6),
                   Text(s.t('signInTitle'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: AppColors.muted)),
                   const SizedBox(height: 32),
-                  FilledButton.icon(
+                  // Mobile number + SMS code first: the easiest way in for field staff.
+                  const PhoneLoginCard(),
+                  const SizedBox(height: 20),
+                  Row(children: [
+                    const Expanded(child: Divider()),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(s.t('orWord'), style: const TextStyle(color: AppColors.muted))),
+                    const Expanded(child: Divider()),
+                  ]),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
                     onPressed: _busy ? null : () => _run(() => AuthService.signInWithGoogle()),
                     icon: _busy
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
                         : const Icon(Icons.login),
                     label: Text(_busy ? s.t('signingIn') : s.t('signInGoogle')),
                   ),

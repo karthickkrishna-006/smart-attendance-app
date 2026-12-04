@@ -203,8 +203,9 @@ class SessionController extends ChangeNotifier {
             _set(SessionPhase.disabled);
             return;
           case EntryAction.notRegistered:
-            final google = u.providerData.any((p) => p.providerId == 'google.com');
-            _set(u.emailVerified || google ? SessionPhase.notRegistered : SessionPhase.needsEmailVerification);
+            // Google accounts and mobile numbers are already verified.
+            final verified = u.providerData.any((p) => p.providerId == 'google.com' || p.providerId == 'phone');
+            _set(u.emailVerified || verified ? SessionPhase.notRegistered : SessionPhase.needsEmailVerification);
             return;
           case EntryAction.claimPreregistration:
             await _claim(u, snap);
@@ -233,10 +234,11 @@ class SessionController extends ChangeNotifier {
     final accountDoc = await db.doc('accounts/${u.uid}').get();
     final roles = await db.collection('roleAssignments').where('uid', isEqualTo: u.uid).get();
     Preregistration? prereg;
-    final email = u.email;
-    if (email != null) {
+    // The sign-in ID: the e-mail address, or the mobile number for SMS sign-in.
+    final signInId = (u.email != null && u.email!.isNotEmpty) ? u.email : u.phoneNumber;
+    if (signInId != null) {
       try {
-        final p = await db.doc('preregistrations/${emailKey(email)}').get();
+        final p = await db.doc('preregistrations/${emailKey(signInId)}').get();
         if (p.exists) prereg = Preregistration.fromMap(p.data()!);
       } on FirebaseException catch (e) {
         // Unconfirmed e-mail addresses may not read their pre-registration.
@@ -255,7 +257,8 @@ class SessionController extends ChangeNotifier {
   }
 
   Map<String, dynamic> _newAccount(User u, {String? name, String? orgId, String? employeeId, bool withOrg = false}) => {
-        'email': u.email,
+        'email': (u.email != null && u.email!.isNotEmpty) ? u.email : null,
+        if (u.phoneNumber != null) 'phone': u.phoneNumber,
         'displayName': (name != null && name.trim().isNotEmpty) ? name.trim() : (u.displayName ?? ''),
         if (withOrg) 'orgId': orgId,
         if (withOrg) 'employeeId': employeeId,

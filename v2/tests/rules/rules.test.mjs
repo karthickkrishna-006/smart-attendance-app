@@ -1069,3 +1069,73 @@ test('escalations: the person at the current level acknowledges, resolves with a
   await assertSucceeds(updateDoc(doc(user('w1').db, 'escalations/e3'), { status: 'withdrawn', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(user('w1').db, 'escalations/e2'), { status: 'withdrawn', updatedAt: serverTimestamp() })); // already resolved
 });
+
+// ======================================================= sign-in by SMS code (mobile number)
+// A phone sign-in token has phone_number and no e-mail. The person's pre-registration is filed
+// under their number written +91XXXXXXXXXX (the "email" field holds the sign-in ID).
+const asPhone = (uid, phone) => {
+  const c = env.authenticatedContext(uid, { phone_number: phone });
+  let db;
+  return { uid, phone, get db() { return (db ??= c.firestore()); } };
+};
+const phoneAccount = (phone, extra = {}) => ({
+  email: null, phone, displayName: 'Field Worker', status: 'active', createdAt: serverTimestamp(), orgId: null, employeeId: null, ...extra,
+});
+async function claimByPhone(who, { role = 'worker', areaIds = ['b1'], grantedBy = 'adm', accountData = phoneAccount(who.phone) } = {}) {
+  const b = writeBatch(who.db);
+  const id = `${who.uid}__${role}`;
+  b.set(doc(who.db, `accounts/${who.uid}`), accountData);
+  b.set(doc(who.db, `roleAssignments/${id}`), assignment(who.uid, role, {
+    areaIds, designation: 'thoomai_kavalar', source: 'preregistration', grantedBy, auditId: audit(b, { uid: who.uid, email: null, db: who.db }, `roleAssignments/${id}`, 'account_claimed'),
+  }));
+  b.update(doc(who.db, `preregistrations/${who.phone}`), { claimedBy: who.uid, claimedAt: serverTimestamp() });
+  return b.commit();
+}
+const prepareByPhone = (who, key, extra = {}, withAudit = true) => {
+  const b = writeBatch(who.db);
+  const data = { email: key, role: 'worker', areaIds: ['b1'], designation: 'thoomai_kavalar', createdBy: who.uid, createdAt: serverTimestamp(), ...extra };
+  if (withAudit) data.auditId = audit(b, who, `preregistrations/${key}`, 'person_added');
+  b.set(doc(who.db, `preregistrations/${key}`), data);
+  return b.commit();
+};
+
+test('mobile sign-in: the administrator prepares a person by number; only a well-formed +91 number is accepted', async () => {
+  await assertSucceeds(prepareByPhone(admin(), '+919000000001'));
+  await assertFails(prepareByPhone(admin(), '9000000002'));                       // no +91
+  await assertFails(prepareByPhone(admin(), '+9190000000'));                      // too short
+  await assertFails(prepareByPhone(admin(), '+9190000000012'));                   // too long
+  await assertFails(prepareByPhone(admin(), '+919000000003', {}, false));         // no audit entry
+  await assertFails(prepareByPhone(as('w1', 'w1@x.in'), '+919000000004'));        // workers cannot add people
+  await assertFails(prepareByPhone(admin(), 'not an id'));
+});
+
+test('mobile sign-in: a person gets exactly what was prepared for their verified number, once', async () => {
+  await seed('preregistrations/+919000000001', { email: '+919000000001', role: 'worker', areaIds: ['b1'], designation: 'thoomai_kavalar', createdBy: 'adm' });
+  const p = asPhone('ph1', '+919000000001');
+  await assertFails(claimByPhone(p, { role: 'supervisor' }));                      // different role
+  await assertFails(claimByPhone(p, { areaIds: ['d1'] }));                         // wider area
+  await assertFails(claimByPhone(p, { accountData: phoneAccount('+919000000009') }));       // account with someone else's number
+  await assertFails(claimByPhone(p, { accountData: phoneAccount(p.phone, { email: 'x@y.in' }) })); // invented e-mail
+  await assertFails(claimByPhone(asPhone('ph2', '+919000000002')));               // that number was not prepared
+  await assertSucceeds(claimByPhone(p));
+  await assertFails(claimByPhone(asPhone('ph3', '+919000000001')));               // already claimed
+});
+
+test('mobile sign-in: a number reads only its own pre-registration; it can never become the first administrator', async () => {
+  await seed('preregistrations/+919000000001', { email: '+919000000001', role: 'worker', areaIds: ['b1'], createdBy: 'adm' });
+  await seed('preregistrations/+919000000002', { email: '+919000000002', role: 'worker', areaIds: ['b1'], createdBy: 'adm' });
+  const p = asPhone('ph1', '+919000000001');
+  await assertSucceeds(getDoc(doc(p.db, 'preregistrations/+919000000001')));
+  await assertFails(getDoc(doc(p.db, 'preregistrations/+919000000002')));
+  await assertFails(getDocs(collection(p.db, 'preregistrations')));
+  // No access without a role: nothing operational is readable.
+  await assertFails(getDocs(query(collection(p.db, 'attendanceSessions'), where('areaPath', 'array-contains', 'b1'))));
+  await env.withSecurityRulesDisabled(async (c) => deleteDoc(doc(c.firestore(), 'meta/bootstrap')));
+  const b = writeBatch(p.db);
+  b.set(doc(p.db, 'accounts/ph1'), phoneAccount(p.phone));
+  b.set(doc(p.db, 'roleAssignments/ph1__sys_admin'), assignment('ph1', 'sys_admin', {
+    source: 'bootstrap', grantedBy: 'ph1', auditId: audit(b, { uid: 'ph1', email: null, db: p.db }, 'roleAssignments/ph1__sys_admin'),
+  }));
+  b.set(doc(p.db, 'meta/bootstrap'), { uid: 'ph1', email: 'x', at: serverTimestamp() });
+  await assertFails(b.commit());
+});

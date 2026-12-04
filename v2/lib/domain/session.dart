@@ -1,3 +1,4 @@
+import 'phone.dart';
 import 'roles.dart';
 
 /// One role a person holds, over a part of the district and (for third-party
@@ -141,5 +142,14 @@ Role? startingRole(List<RoleAssignment> assignments, {Role? lastUsed}) {
   return sorted.first;
 }
 
-/// Normalises an e-mail address the same way the security rules do.
-String emailKey(String email) => email.trim().toLowerCase();
+/// The ID a person signs in with, as stored in `preregistrations` and checked
+/// by the security rules: a lower-case e-mail address, or an Indian mobile
+/// number as `+91XXXXXXXXXX` (so people without e-mail can sign in by SMS code).
+String emailKey(String email) {
+  final t = email.trim();
+  if (!t.contains('@')) {
+    final mobile = normalizeIndianMobile(t);
+    if (mobile != null) return mobile;
+  }
+  return t.toLowerCase();
+}

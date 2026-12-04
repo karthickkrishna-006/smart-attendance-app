@@ -15,7 +15,7 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Strings.of(context);
     final name = niceName((session.account?['displayName'] as String?)?.trim());
-    final email = session.user?.email ?? '';
+    final email = session.user?.email ?? session.user?.phoneNumber ?? '';
     final employeeId = session.account?['employeeId'] as String?;
     return ListView(padding: const EdgeInsets.all(20), children: [
       Row(children: [

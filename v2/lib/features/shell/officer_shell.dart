@@ -256,7 +256,7 @@ class _Header extends StatelessWidget {
         Text(
           (session.account?['displayName'] as String?)?.trim().isNotEmpty == true
               ? niceName(session.account!['displayName'] as String)
-              : (session.user?.email ?? ''),
+              : (session.user?.email ?? session.user?.phoneNumber ?? ''),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),

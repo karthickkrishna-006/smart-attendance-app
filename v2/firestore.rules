@@ -31,9 +31,19 @@ service cloud.firestore {
     // E-mail from the sign-in token, lower case. Only verified addresses count
     // (Google accounts are always verified; e-mail/password must be confirmed).
     function verifiedEmail() {
-      return signedIn() && request.auth.token.email != null && request.auth.token.email_verified == true;
+      return signedIn() && request.auth.token.get('email', null) != null && request.auth.token.get('email_verified', false) == true;
     }
     function emailKey() { return request.auth.token.email.lower(); }
+
+    // Sign-in by SMS code: the token carries the phone number (+91XXXXXXXXXX),
+    // which Firebase has already verified.
+    function verifiedPhone() {
+      return signedIn() && request.auth.token.get('phone_number', null) != null;
+    }
+    // The ID a person's pre-registration is filed under: their verified e-mail
+    // address, or their verified mobile number.
+    function hasAuthKey() { return verifiedEmail() || verifiedPhone(); }
+    function authKey() { return verifiedEmail() ? emailKey() : request.auth.token.phone_number; }
 
     // The first administrator. Kept here, on the server side, never in the app.
     function bootstrapEmail() { return 'krish.sep2006@gmail.com'; }
@@ -77,8 +87,8 @@ service cloud.firestore {
     function config() { return get(/databases/$(database)/documents/config/app).data; }
     function openSignUp() { return exists(/databases/$(database)/documents/config/app) && config().get('openWorkerSignUp', false) == true; }
 
-    function prereg() { return get(/databases/$(database)/documents/preregistrations/$(emailKey())); }
-    function hasPrereg() { return verifiedEmail() && exists(/databases/$(database)/documents/preregistrations/$(emailKey())); }
+    function prereg() { return get(/databases/$(database)/documents/preregistrations/$(authKey())); }
+    function hasPrereg() { return hasAuthKey() && exists(/databases/$(database)/documents/preregistrations/$(authKey())); }
 
     // -------------------------------------------------------------- accounts
     match /accounts/{accountId} {
@@ -89,7 +99,10 @@ service cloud.firestore {
       // person's pre-registration when there is one; otherwise none.
       allow create: if signedIn() && accountId == uid()
         && incoming().keys().hasOnly(['email', 'displayName', 'phone', 'employeeId', 'orgId', 'status', 'language', 'createdAt', 'lastLoginAt'])
-        && incoming().email == request.auth.token.email
+        // E-mail sign-in: the e-mail must match. SMS sign-in: no e-mail, and the
+        // phone must be the verified number.
+        && incoming().get('email', null) == request.auth.token.get('email', null)
+        && incoming().get('phone', null) == request.auth.token.get('phone_number', null)
         && incoming().status == 'active'
         && incoming().createdAt == request.time
         && ((hasPrereg()
@@ -141,7 +154,7 @@ service cloud.firestore {
         || (hasPrereg() && incoming().uid == uid()
             && incoming().source == 'preregistration'
             && prereg().data.get('claimedBy', null) == null
-            && getAfter(/databases/$(database)/documents/preregistrations/$(emailKey())).data.claimedBy == uid()
+            && getAfter(/databases/$(database)/documents/preregistrations/$(authKey())).data.claimedBy == uid()
             && incoming().role == prereg().data.role
             && incoming().areaIds == prereg().data.areaIds
             && incoming().get('orgId', null) == prereg().data.get('orgId', null)
@@ -194,13 +207,16 @@ service cloud.firestore {
     match /preregistrations/{key} {
       allow get: if isSysAdmin()
         || (resource != null && isOrgAdminOf(resource.data.get('orgId', null)))
-        || (verifiedEmail() && key == emailKey());
+        || (hasAuthKey() && key == authKey());
       allow list: if isSysAdmin() || (resource.data.get('orgId', null) != null && isOrgAdminOf(resource.data.orgId));
 
       function preregShape() {
+        // "email" holds the person's sign-in ID: an e-mail address, or a mobile
+        // number written +91XXXXXXXXXX (for SMS sign-in).
         return incoming().keys().hasOnly(['email', 'name', 'employeeId', 'orgId', 'role', 'areaIds', 'createdBy', 'createdAt', 'auditId', 'designation'])
           && key == incoming().email
           && incoming().email == incoming().email.lower()
+          && (incoming().email.matches('[^@ ]+@[^@ ]+') || incoming().email.matches('[+]91[0-9]{10}'))
           && incoming().role in roles()
           && designationOk(incoming().get('designation', null))
           && incoming().areaIds is list && incoming().areaIds.size() <= 15
@@ -217,7 +233,7 @@ service cloud.firestore {
 
       allow update: if
         // The person claims it (once), in the batch that creates their role.
-        (verifiedEmail() && key == emailKey()
+        (hasAuthKey() && key == authKey()
           && resource.data.get('claimedBy', null) == null
           && changed().hasOnly(['claimedBy', 'claimedAt'])
           && incoming().claimedBy == uid()

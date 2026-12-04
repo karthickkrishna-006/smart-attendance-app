@@ -5,6 +5,8 @@ import '../../app/ui.dart';
 import '../../data/directory.dart';
 import '../../data/session_controller.dart';
 import '../../domain/designations.dart';
+import '../../domain/phone.dart';
+import '../../domain/session.dart' show emailKey;
 import '../../domain/roles.dart';
 import 'bulk_import_screen.dart';
 import 'scope_picker.dart';
@@ -48,7 +50,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
           title: const Text('Add a person'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Sign-in email (Gmail)')),
+              TextField(controller: email, keyboardType: TextInputType.text, decoration: const InputDecoration(labelText: 'Sign-in email or mobile number')),
               const SizedBox(height: 12),
               TextField(controller: name, decoration: const InputDecoration(labelText: 'Full name')),
               const SizedBox(height: 12),
@@ -90,8 +92,10 @@ class _PeopleScreenState extends State<PeopleScreen> {
       ),
     );
     if (ok != true || !context.mounted) return;
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.text.trim())) {
-      showToast('Enter a valid email address.', kind: ToastKind.error);
+    final typed = email.text.trim();
+    final isMobile = !typed.contains('@') && normalizeIndianMobile(typed) != null;
+    if (!isMobile && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(typed)) {
+      showToast('Enter a valid email address or a 10-digit mobile number.', kind: ToastKind.error);
       return;
     }
     final scope = await pickScope(context, dir, title: 'Where will they work?', fixedOrgId: _isOrgAdmin ? _myOrg : null);
@@ -106,7 +110,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
         orgId: scope.orgId,
         designation: designation?.key,
       ),
-      done: '${email.text.trim()} can now sign in.',
+      done: '${emailKey(email.text)} can now sign in.',
     );
   }
 

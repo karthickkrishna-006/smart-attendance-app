@@ -59,7 +59,7 @@ class _Gate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Strings.of(context);
-    final email = session.user?.email ?? '';
+    final email = session.user?.email ?? session.user?.phoneNumber ?? '';
     Widget page;
     switch (session.phase) {
       case SessionPhase.loading:

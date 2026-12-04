@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -24,6 +26,42 @@ class AuthService {
     await _auth.signInWithCredential(GoogleAuthProvider.credential(idToken: auth.idToken, accessToken: auth.accessToken));
     return true;
   }
+
+  /// Asks Firebase to SMS a 6-digit code to [e164] (`+919876543210`).
+  /// Returns the challenge to finish with [confirmPhoneCode], or null when the
+  /// phone confirmed the number by itself and the person is already signed in.
+  static Future<PhoneChallenge?> sendPhoneCode(String e164, {int? resendToken}) {
+    final done = Completer<PhoneChallenge?>();
+    void fail(Object e) {
+      if (!done.isCompleted) done.completeError(e);
+    }
+
+    _auth
+        .verifyPhoneNumber(
+          phoneNumber: e164,
+          timeout: const Duration(seconds: 60),
+          forceResendingToken: resendToken,
+          verificationCompleted: (credential) async {
+            try {
+              await _auth.signInWithCredential(credential);
+              if (!done.isCompleted) done.complete(null);
+            } catch (e) {
+              fail(e);
+            }
+          },
+          verificationFailed: fail,
+          codeSent: (id, token) {
+            if (!done.isCompleted) done.complete(PhoneChallenge(id, token));
+          },
+          codeAutoRetrievalTimeout: (_) {},
+        )
+        .catchError(fail);
+    return done.future;
+  }
+
+  /// Signs in with the code the person typed.
+  static Future<void> confirmPhoneCode(PhoneChallenge challenge, String code) =>
+      _auth.signInWithCredential(PhoneAuthProvider.credential(verificationId: challenge.verificationId, smsCode: code.trim()));
 
   static Future<void> signInWithEmail(String email, String password) =>
       _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
@@ -80,6 +118,13 @@ class AuthService {
     if (s.contains('network_error')) return 'No internet connection. Try again when you are online.';
     return s;
   }
+}
+
+/// A code that was sent by SMS and is waiting to be typed in.
+class PhoneChallenge {
+  const PhoneChallenge(this.verificationId, this.resendToken);
+  final String verificationId;
+  final int? resendToken;
 }
 
 class AuthMessage implements Exception {
